@@ -12,7 +12,10 @@ Set OPENAI_API_KEY, and optionally OPENAI_BASE_URL and OPENAI_MODEL
 in your .env file. Settings are loaded by ``api.config.Settings``.
 """
 
+import json
+
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionMessageParam
 
 from api.config import get_settings
 
@@ -62,7 +65,46 @@ async def analyze_journal_entry(
       4. Parse the assistant's JSON response with ``json.loads()``.
       5. Return a dict with ``entry_id``, ``sentiment``, ``summary``, ``topics``.
     """
-    raise NotImplementedError(
-        "Task 4: implement analyze_journal_entry using the openai SDK. "
-        "See tests/test_llm_service.py for the test contract."
+    if client is None:
+        client = _default_client()
+
+    # 2. Build the conversation for the LLM
+    messages: list[ChatCompletionMessageParam] = [
+        {
+            "role": "system",
+            "content": (
+                "You analyze journal entries. "
+                "Respond ONLY with valid JSON containing the keys "
+                "'sentiment', 'summary', and 'topics'."
+            ),
+        },
+        {
+            "role": "user",
+            "content": f"Journal entry:{entry_text}",
+        },
+    ]
+
+    # 3. Call the LLM
+    response = await client.chat.completions.create(
+        model=get_settings().openai_model,
+        messages=messages,
+        temperature=0.7,
+        store=False,
     )
+
+    # 4. Extract the assistant's response
+    content = response.choices[0].message.content
+
+    if content is None:
+        raise ValueError("Model returned no content.")
+
+    # 5. Parse the JSON string into a Python dict
+    analysis = json.loads(content)
+
+    # 6. Return the expected shape
+    return {
+        "entry_id": entry_id,
+        "sentiment": analysis["sentiment"],
+        "summary": analysis["summary"],
+        "topics": analysis["topics"],
+    }
