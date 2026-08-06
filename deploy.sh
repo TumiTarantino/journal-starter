@@ -38,6 +38,60 @@ if [ "$VPC_ID" = "None" ]; then
 		--tags Key=Name,Value=l2c-vpc
 fi
 
+IGW_ID=$(aws ec2 describe-internet-gateways \
+    --filters "Name=tag:Name,Values=l2c-igw" \
+    --query "InternetGateways[0].InternetGatewayId" \
+    --output text)
+
+#Creates an internet gatweway, mostly for the public subnet
+if [ "$IGW_ID" = "None" ]; then
+
+    echo "Creating Internet Gateway..."
+
+    IGW_ID=$(aws ec2 create-internet-gateway \
+        --query "InternetGateway.InternetGatewayId" \
+        --output text)
+
+
+    aws ec2 create-tags \
+        --resources "$IGW_ID" \
+        --tags Key=Name,Value=l2c-igw
+
+
+    aws ec2 attach-internet-gateway \
+        --internet-gateway-id "$IGW_ID" \
+        --vpc-id "$VPC_ID"
+
+fi
+
+PUBLIC_RT=$(aws ec2 describe-route-tables \
+    --filters "Name=tag:Name,Values=l2c-public-route-table" \
+    --query "RouteTables[0].RouteTableId" \
+    --output text)
+
+
+if [ "$PUBLIC_RT" = "None" ]; then
+
+    echo "Creating public route table..."
+
+    PUBLIC_RT=$(aws ec2 create-route-table \
+        --vpc-id "$VPC_ID" \
+        --query "RouteTable.RouteTableId" \
+        --output text)
+
+
+    aws ec2 create-tags \
+        --resources "$PUBLIC_RT" \
+        --tags Key=Name,Value=l2c-public-route-table
+
+fi
+
+aws ec2 create-route \
+    --route-table-id "$PUBLIC_RT" \
+    --destination-cidr-block 0.0.0.0/0 \
+    --gateway-id "$IGW_ID" \
+    || true
+
 #2. Public subnet
 
 #Checks if subnet named l2c-public-subnet exists
@@ -58,6 +112,23 @@ if [ "$PUBLIC_SUBNET" = "None" ]; then
 	aws ec2 create-tags \
 		--resources $PUBLIC_SUBNET \
 		--tags Key=Name,Value=l2c-public-subnet
+fi
+
+#Creates an association between the route table and public subnet
+ASSOCIATION=$(aws ec2 describe-route-tables \
+    --route-table-ids "$PUBLIC_RT" \
+    --query "RouteTables[0].Associations[?SubnetId=='$PUBLIC_SUBNET'].RouteTableAssociationId" \
+    --output text)
+
+
+if [ "$ASSOCIATION" = "None" ]; then
+
+    echo "Associating public subnet..."
+
+    aws ec2 associate-route-table \
+        --route-table-id "$PUBLIC_RT" \
+        --subnet-id "$PUBLIC_SUBNET"
+
 fi
 
 #3. Private Subnet
